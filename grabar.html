@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Grabar llaveros NFC · Papel y Capas</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Nunito","Segoe UI",system-ui,sans-serif;color:#3b2a5c;
+    background:linear-gradient(135deg,#eefaf6 0%,#f4efff 100%);min-height:100vh;padding:24px 14px}
+  .wrap{max-width:820px;margin:0 auto}
+  h1{margin:0 0 4px;color:#6d3fd6;font-size:26px}
+  .sub{color:#8a7aa8;margin:0 0 20px;font-size:14px}
+  .card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 8px 24px rgba(110,70,200,.10);margin-bottom:18px}
+  .fila{display:grid;grid-template-columns:1fr 1.4fr 2fr;gap:12px}
+  @media(max-width:640px){.fila{grid-template-columns:1fr}}
+  label{display:block;font-size:13px;font-weight:700;color:#6b5d86;margin-bottom:6px}
+  input{width:100%;padding:13px 14px;border:1.5px solid #e3dcf3;border-radius:14px;font:inherit;font-size:16px;color:#3b2a5c;background:#fff}
+  input:focus{outline:none;border-color:#8b5cf6}
+  .btn{width:100%;margin-top:16px;padding:15px;border:0;border-radius:16px;cursor:pointer;color:#fff;font:inherit;
+    font-size:17px;font-weight:800;background:linear-gradient(90deg,#8b5cf6,#6d3fd6);box-shadow:0 6px 16px rgba(110,70,200,.25)}
+  .btn:disabled{opacity:.5;cursor:default}
+  .btn2{padding:8px 12px;border:1.5px solid #d8ccf7;border-radius:10px;background:#faf7ff;color:#6d3fd6;font:inherit;font-weight:700;cursor:pointer}
+  .estado{margin-top:12px;font-size:14px;min-height:20px}
+  .ok{color:#14866d}.err{color:#c0392b}
+  .chip{margin-top:12px;font-size:13px;color:#6b5d86;word-break:break-all}
+  .chip code{background:#f4efff;padding:3px 6px;border-radius:6px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #f0ebfa}
+  th{color:#8a7aa8;font-size:12px}
+  tr.click{cursor:pointer}tr.click:hover{background:#faf7ff}
+  td.link{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#6b5d86}
+  .vacio{color:#b9aed0}
+  .token{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+  .token > div{flex:1;min-width:220px}
+  .peq{font-size:12px;color:#8a7aa8;margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔑 Llaveros NFC</h1>
+  <p class="sub">Elige el N° de llavero, escribe quién lo tiene y a dónde debe llevar. Apreta Grabar.</p>
+
+  <!-- Llave de acceso (token de GitHub). Se guarda solo en este navegador. -->
+  <div class="card" id="cardToken">
+    <div class="token">
+      <div>
+        <label for="token">Llave de acceso (token de GitHub)</label>
+        <input id="token" type="password" autocomplete="off" placeholder="github_pat_…">
+      </div>
+      <button class="btn2" id="btnEntrar">Entrar</button>
+    </div>
+    <label style="margin-top:10px;font-weight:400"><input type="checkbox" id="recordar" style="width:auto"> Recordar en este equipo</label>
+    <div class="peq">La llave nunca se sube a GitHub: queda solo en este navegador.</div>
+  </div>
+
+  <div class="card">
+    <div class="fila">
+      <div><label for="n">N° de llavero</label><input id="n" type="number" min="1" value="1"></div>
+      <div><label for="quien">Quién lo tiene</label><input id="quien" placeholder="Ej: Amanda"></div>
+      <div><label for="link">Link a grabar</label><input id="link" placeholder="@papelycapas o https://…"></div>
+    </div>
+    <button class="btn" id="btnGrabar" disabled>💾 Grabar</button>
+    <div class="estado" id="estado"></div>
+    <div class="chip" id="chip"></div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <strong>Todos los llaveros</strong>
+      <button class="btn2" id="btnSalir">Olvidar llave</button>
+    </div>
+    <table>
+      <thead><tr><th>N°</th><th>Quién lo tiene</th><th>Lleva a</th></tr></thead>
+      <tbody id="tabla"><tr><td colspan="3" class="vacio">Entra con tu llave para ver los llaveros.</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// ====== CONFIGURACIÓN ======
+var OWNER = "papelycapas";            // tu usuario de GitHub
+var REPO = "llaveros-nfc";            // nombre del repositorio
+var ARCHIVO = "destinos.json";
+var RAMA = "main";
+var BASE = "https://nfc.papelycapas.cl/?k=";  // link que va grabado en el chip
+// ===========================
+
+var $ = function (id) { return document.getElementById(id); };
+var datos = null, sha = null;
+
+function getToken() { return sessionStorage.getItem("nfc_tok") || localStorage.getItem("nfc_tok") || ""; }
+function estado(t, tipo) { $("estado").textContent = t; $("estado").className = "estado " + (tipo || ""); }
+
+// Base64 compatible con tildes y ñ
+function aB64(s) { var b = new TextEncoder().encode(s), r = ""; for (var i = 0; i < b.length; i++) r += String.fromCharCode(b[i]); return btoa(r); }
+function deB64(s) { var r = atob(s.replace(/\s/g, "")), b = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return new TextDecoder().decode(b); }
+
+// Convierte "@usuario" en link de Instagram y valida que sea http/https
+function normalizarLink(t) {
+  t = (t || "").trim();
+  if (!t) return "";
+  if (/^@[\w.]+$/.test(t)) return "https://www.instagram.com/" + t.slice(1) + "/";
+  if (!/^https?:\/\//i.test(t)) t = "https://" + t;
+  try { var u = new URL(t); if (u.protocol !== "https:" && u.protocol !== "http:") return null; if (!u.hostname.includes(".")) return null; return u.href; }
+  catch (e) { return null; }
+}
+
+async function api(metodo, cuerpo) {
+  var r = await fetch("https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/" + ARCHIVO + (metodo === "GET" ? "?ref=" + RAMA + "&t=" + Date.now() : ""), {
+    method: metodo,
+    headers: { "Authorization": "Bearer " + getToken(), "Accept": "application/vnd.github+json" },
+    body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    cache: "no-store"
+  });
+  if (!r.ok) {
+    var e = new Error("HTTP " + r.status); e.status = r.status; throw e;
+  }
+  return r.json();
+}
+
+function explicarError(e) {
+  if (e.status === 401) return "La llave no sirve o venció. Crea una nueva en GitHub.";
+  if (e.status === 403) return "La llave no tiene permiso para escribir en " + REPO + ".";
+  if (e.status === 404) return "No encontré el repositorio o el archivo " + ARCHIVO + ".";
+  if (e.status === 409) return "Alguien cambió el archivo al mismo tiempo. Apreta Grabar de nuevo.";
+  return "No se pudo conectar (" + (e.message || e) + ").";
+}
+
+async function cargar() {
+  estado("Cargando…");
+  try {
+    var r = await api("GET");
+    sha = r.sha;
+    datos = JSON.parse(deB64(r.content));
+    $("n").max = datos.llaveros.length;
+    pintarTabla(); llenarForm();
+    $("btnGrabar").disabled = false;
+    estado("Listo. Hay " + datos.llaveros.length + " llaveros.", "ok");
+  } catch (e) { $("btnGrabar").disabled = true; estado(explicarError(e), "err"); }
+}
+
+function pintarTabla() {
+  var tb = $("tabla"); tb.innerHTML = "";
+  datos.llaveros.forEach(function (x) {
+    var tr = document.createElement("tr"); tr.className = "click";
+    var a = document.createElement("td"); a.textContent = x.n;
+    var b = document.createElement("td"); b.textContent = x.quien || "—"; if (!x.quien) b.className = "vacio";
+    var c = document.createElement("td"); c.className = "link" + (x.link ? "" : " vacio"); c.textContent = x.link || "sin activar"; c.title = x.link || "";
+    tr.append(a, b, c);
+    tr.onclick = function () { $("n").value = x.n; llenarForm(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    tb.appendChild(tr);
+  });
+}
+
+function llaveroActual() { var n = parseInt($("n").value, 10); return datos && datos.llaveros.find(function (x) { return x.n === n; }); }
+
+function llenarForm() {
+  var x = llaveroActual();
+  if (!x) { $("quien").value = ""; $("link").value = ""; $("chip").textContent = ""; return; }
+  $("quien").value = x.quien || ""; $("link").value = x.link || "";
+  $("chip").innerHTML = "Link grabado en el chip N° " + x.n + ": <code></code> <button class='btn2' id='btnCopiar'>Copiar</button>";
+  $("chip").querySelector("code").textContent = BASE + x.k;
+  $("btnCopiar").onclick = function () { navigator.clipboard.writeText(BASE + x.k); this.textContent = "¡Copiado!"; };
+}
+
+async function grabar() {
+  var x = llaveroActual();
+  if (!x) { estado("Ese N° de llavero no existe.", "err"); return; }
+  var link = normalizarLink($("link").value);
+  if (link === null) { estado("El link no es válido. Usa @usuario o https://…", "err"); return; }
+  $("btnGrabar").disabled = true; estado("Grabando…");
+  try {
+    // Leer la versión más nueva antes de grabar (por si se cambió desde otro equipo)
+    var r = await api("GET"); sha = r.sha; datos = JSON.parse(deB64(r.content));
+    x = llaveroActual();
+    x.quien = $("quien").value.trim().slice(0, 60);
+    x.link = link;
+    var res = await api("PUT", {
+      message: "Llavero " + x.n + ": " + (x.quien || "sin nombre"),
+      content: aB64(JSON.stringify(datos, null, 1) + "\n"),
+      sha: sha, branch: RAMA
+    });
+    sha = res.content.sha;
+    pintarTabla(); llenarForm();
+    estado("✅ Grabado. El llavero N° " + x.n + " llevará a " + (link || "«sin activar»") + " en unos minutos.", "ok");
+  } catch (e) { estado(explicarError(e), "err"); }
+  $("btnGrabar").disabled = false;
+}
+
+$("btnEntrar").onclick = function () {
+  var t = $("token").value.trim(); if (!t) return;
+  sessionStorage.setItem("nfc_tok", t);
+  if ($("recordar").checked) localStorage.setItem("nfc_tok", t); else localStorage.removeItem("nfc_tok");
+  $("token").value = ""; $("cardToken").hidden = true; cargar();
+};
+$("btnSalir").onclick = function () {
+  sessionStorage.removeItem("nfc_tok"); localStorage.removeItem("nfc_tok");
+  location.reload();
+};
+$("btnGrabar").onclick = grabar;
+$("n").addEventListener("input", llenarForm);
+
+if (getToken()) { $("cardToken").hidden = true; cargar(); }
+</script>
+</body>
+</html>
